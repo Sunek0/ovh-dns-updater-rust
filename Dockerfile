@@ -20,12 +20,14 @@ RUN --mount=type=cache,target=/src/target,id=target-$TARGETARCH \
       *) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac; \
     cargo zigbuild --release --frozen --target "$target"; \
-    cp "target/$target/release/ovh-dns-updater-rust" /ovh-dns-updater-rust
+    install -D -m 755 "target/$target/release/ovh-dns-updater-rust" /out/ovh-dns-updater-rust; \
+    install -d -m 755 /out/config; \
+    install -m 644 config/local.example.yml /out/config/
 
 FROM scratch
-COPY --from=build /ovh-dns-updater-rust /ovh-dns-updater-rust
 # RouterOS fills a new mount with what the image has there, so the example reaches the router.
-COPY --chmod=644 config/local.example.yml /config/local.example.yml
+# The unprivileged user must be able to enter that directory.
+COPY --from=build /out/ /
 USER 65532:65532
 EXPOSE 3000
 STOPSIGNAL SIGTERM

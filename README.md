@@ -66,7 +66,7 @@ La interfaz queda en `http://172.17.0.2:3000` desde la LAN. No la publiques en l
 ```
 
 Vuelve a descargar la imagen `latest`. Si prefieres decidir tú cuándo cambia, usa una versión concreta
-(`:0.1.1`) en `remote-image`.
+(`:0.1.2`) en `remote-image`.
 
 ### Si algo falla
 
