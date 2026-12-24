@@ -7,17 +7,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3-venv \
 ENV PATH="/opt/zig/bin:$PATH"
 RUN rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 WORKDIR /src
+# One download for both platforms: they build at the same time and cannot share a cache mount.
+COPY Cargo.toml Cargo.lock ./
+RUN mkdir src && touch src/lib.rs && cargo fetch --locked
 COPY . .
 ARG TARGETARCH
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target,id=target-$TARGETARCH \
+RUN --mount=type=cache,target=/src/target,id=target-$TARGETARCH \
     set -eu; \
     case "$TARGETARCH" in \
       amd64) target=x86_64-unknown-linux-musl ;; \
       arm64) target=aarch64-unknown-linux-musl ;; \
       *) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac; \
-    cargo zigbuild --release --locked --target "$target"; \
+    cargo zigbuild --release --frozen --target "$target"; \
     cp "target/$target/release/ovh-dns-updater-rust" /ovh-dns-updater-rust
 
 FROM scratch
