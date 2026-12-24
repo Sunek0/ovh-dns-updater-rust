@@ -1,0 +1,38 @@
+server:
+  port: 3000
+  host: '0.0.0.0'
+  logLevel: 'info'
+  # Enable only when the service is behind a trusted reverse proxy.
+  trustProxy: false
+
+security:
+  # Rejected at startup when ondemand or ui is enabled. Generate a real key:
+  #   openssl rand -hex 32
+  apiKey: change-me
+  # Legacy behaviour: allow account path tokens to trigger a global sync.
+  # Keep disabled for proper per-account isolation.
+  allowLegacyGlobalAccountTokens: false
+  # Allow http:// IP providers. Keep disabled: a plaintext provider can be
+  # tampered with and would control the addresses written to your DNS records.
+  allowInsecureIpProviders: false
+
+ondemand:
+  enabled: true
+
+scheduler:
+  enabled: true
+  interval: 600
+
+ui:
+  enabled: true
+  # Maximum number of events kept in memory (circular buffer).
+  historySize: 500
+  # Fallback polling interval used when SSE is unavailable.
+  refreshSeconds: 10
+
+ipProviders:
+  - https://api.ipify.org
+  - https://ifconfig.me/ip
+  - https://icanhazip.com
+
+accounts: []

@@ -1,0 +1,8 @@
+*
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!src
+!public
+!config/default.yaml
+!config/local.example.yml

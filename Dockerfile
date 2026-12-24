@@ -1,0 +1,32 @@
+# syntax=docker/dockerfile:1
+# Always builds on the host architecture and cross-compiles, so no emulation is needed.
+FROM --platform=$BUILDPLATFORM rust:1.100.1-slim-trixie AS build
+RUN apt-get update && apt-get install -y --no-install-recommends python3-venv \
+  && python3 -m venv /opt/zig \
+  && /opt/zig/bin/pip install --no-cache-dir cargo-zigbuild==0.25.1 ziglang==0.17.1
+ENV PATH="/opt/zig/bin:$PATH"
+RUN rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+WORKDIR /src
+COPY . .
+ARG TARGETARCH
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target,id=target-$TARGETARCH \
+    set -eu; \
+    case "$TARGETARCH" in \
+      amd64) target=x86_64-unknown-linux-musl ;; \
+      arm64) target=aarch64-unknown-linux-musl ;; \
+      *) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    cargo zigbuild --release --locked --target "$target"; \
+    cp "target/$target/release/ovh-dns-updater-rust" /ovh-dns-updater-rust
+
+FROM scratch
+COPY --from=build /ovh-dns-updater-rust /ovh-dns-updater-rust
+# RouterOS fills a new mount with what the image has there, so the example reaches the router.
+COPY --chmod=644 config/local.example.yml /config/local.example.yml
+USER 65532:65532
+EXPOSE 3000
+STOPSIGNAL SIGTERM
+HEALTHCHECK --interval=60s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["/ovh-dns-updater-rust", "healthcheck"]
+ENTRYPOINT ["/ovh-dns-updater-rust"]
