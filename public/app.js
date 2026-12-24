@@ -1461,9 +1461,8 @@ function init() {
     const size = Number(dom.eventsPageSize.value);
     if (!EVENTS_PAGE_SIZES.includes(size)) return;
     state.eventsPageSize = size;
-    state.eventsPage = 1;
-    storeOptions();
-    void reloadEventsPage();
+    // Also restarts the stream, which sends at most one page of events per update.
+    onFiltersChanged();
   });
   dom.eventsPageSize.value = String(state.eventsPageSize);
   dom.filterType.value = state.filters.type;

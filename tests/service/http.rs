@@ -1,10 +1,10 @@
 //! Routes, authentication, limits and the event stream.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
-use crate::common::{KEY, Mock, Service, TOKEN, config};
+use crate::common::{HEADER_TIMEOUT, KEY, Mock, Service, TOKEN, config};
 use serde_json::{Value, json};
 
 const RECORDS: [(u64, &str, &str); 2] = [(1, "", "1.1.1.1"), (2, "www", "8.8.4.4")];
@@ -73,6 +73,13 @@ fn path_tokens_reach_only_their_account() {
     let bad = service.call("GET", &format!("/api/{TOKEN}/setip/999.1.1.1"), &[]);
     assert_eq!((bad.status, bad.json()), (400, json!({"error": "Invalid IPv4 address"})));
 
+    let private = service.call("GET", &format!("/api/{TOKEN}/setip/192.168.1.10"), &[]);
+    assert_eq!(
+        (private.status, private.json()),
+        (400, json!({"error": "Not a public IPv4 address"}))
+    );
+    assert_eq!(mock.state.lock().unwrap().records[0].2, "9.9.9.9");
+
     let legacy = Service::start(config(&mock, |raw| {
         two_accounts(raw);
         raw["security"]["allowLegacyGlobalAccountTokens"] = json!(true);
@@ -127,9 +134,38 @@ fn limits_requests_and_failed_logins() {
     assert!(blocked.header("retry-after").parse::<u64>().unwrap() <= 60);
 
     let proxied = Service::start(config(&mock, |raw| raw["server"] = json!({"trustProxy": true})));
-    let from = |client| proxied.call("GET", "/api/status", &[("x-forwarded-for", client)]).status;
-    codes(10, &|| from("5.5.5.5, 6.6.6.6"));
-    assert_eq!((from("5.5.5.5"), from("7.7.7.7")), (429, 401));
+    let from =
+        |client: &str| proxied.call("GET", "/api/status", &[("x-forwarded-for", client)]).status;
+    // Only the last address comes from the proxy; the client makes up the others.
+    for forged in 0..10 {
+        from(&format!("5.5.5.{forged}, 6.6.6.6"));
+    }
+    assert_eq!((from("6.6.6.6"), from("5.5.5.5"), from("6.6.6.6, 7.7.7.7")), (429, 401, 401));
+}
+
+#[test]
+fn closes_silent_connections_but_not_open_streams() {
+    let mock = Mock::start(&RECORDS);
+    let service = Service::start(config(&mock, |_| {}));
+    let connect = |request: &str| {
+        let mut socket = TcpStream::connect(service.url.strip_prefix("http://").unwrap()).unwrap();
+        socket.set_read_timeout(Some(HEADER_TIMEOUT * 4)).unwrap();
+        socket.write_all(request.as_bytes()).unwrap();
+        socket
+    };
+    let mut stream = connect(&format!(
+        "GET /api/stream HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {KEY}\r\n\r\n"
+    ));
+    // Nothing sent, half a request, and a finished request on a connection kept alive.
+    for request in ["", "GET /hea", "GET /health HTTP/1.1\r\nHost: x\r\n\r\n"] {
+        // Reading to the end fails with a timeout unless the server closes the connection.
+        connect(request).read_to_end(&mut Vec::new()).expect(request);
+    }
+
+    let mut lines = BufReader::new(&mut stream).lines().map(Result::unwrap);
+    lines.by_ref().find(|line| line == "event: bootstrap").unwrap();
+    service.admin("POST", "/api/sync");
+    lines.by_ref().find(|line| line == "event: update").unwrap();
 }
 
 #[test]

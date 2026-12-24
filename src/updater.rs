@@ -55,12 +55,11 @@ impl Updater {
         run_blocking(move || this.ip.public_ip(false).map(|ip| ip.to_string())).await
     }
 
-    /// Syncs one account, or all of them. `ip` replaces detection; `force` skips its cache.
+    /// Syncs one account, or all of them. `ip` replaces detection.
     pub async fn sync(
         self: &Arc<Self>,
         account: Option<String>,
         ip: Option<String>,
-        force: bool,
         trigger: Trigger,
     ) -> Result<SyncReport, String> {
         // The guard moves into the task: if the HTTP client hangs up, the run goes on and the
@@ -69,7 +68,7 @@ impl Updater {
         let this = self.clone();
         run_blocking(move || {
             let _guard = guard;
-            this.run(account.as_deref(), ip, force, trigger)
+            this.run(account.as_deref(), ip, trigger)
         })
         .await
     }
@@ -78,9 +77,10 @@ impl Updater {
         &self,
         only: Option<&str>,
         ip: Option<String>,
-        force: bool,
         trigger: Trigger,
     ) -> Result<SyncReport, String> {
+        // Whoever asks for a sync may do so because the address has just changed.
+        let force = trigger == Trigger::Ondemand;
         let ip = match ip.map_or_else(|| self.ip.public_ip(force).map(|ip| ip.to_string()), Ok) {
             Ok(ip) => ip,
             Err(error) => {

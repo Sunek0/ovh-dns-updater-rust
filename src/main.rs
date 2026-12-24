@@ -75,7 +75,8 @@ async fn run_until_stopped(config: Arc<Config>) -> Result<(), String> {
         accounts = config.accounts.iter().filter(|a| a.enabled).count()
     );
 
-    let mut server = tokio::spawn(http::serve(listener, router, stopped.clone()));
+    let mut server =
+        tokio::spawn(http::serve(listener, router, http::HEADER_TIMEOUT, stopped.clone()));
     let schedule = config
         .scheduler
         .then(|| tokio::spawn(scheduler::run(updater, store, config.interval, stopped)));

@@ -12,8 +12,15 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use axum::serve::Listener;
 use axum::{Json, Router};
 use futures_util::stream;
+use hyper::body::Incoming;
+use hyper::server::conn::http1;
+use hyper::service::{Service, service_fn};
+use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::server::graceful::GracefulShutdown;
+use hyper_util::service::TowerToHyperService;
 use serde::Serialize;
 use serde_json::json;
 use tokio::sync::watch;
@@ -22,7 +29,7 @@ use crate::config::Config;
 use crate::log;
 use crate::state::{Action, Event, EventFilter, Snapshot, StateStore, Trigger};
 use crate::updater::{SyncReport, Updater};
-use crate::util::{iso, now_ms, parse_ipv4, secret_eq};
+use crate::util::{is_public_ipv4, iso, now_ms, parse_ipv4, secret_eq};
 
 const WINDOW: Duration = Duration::from_secs(60);
 /// Requests allowed per client, route and window; also failed logins per client and window.
@@ -31,6 +38,9 @@ const MAX_PER_WINDOW: u32 = 10;
 const MAX_TRACKED: usize = 1000;
 /// The router routes carry a secret in the path.
 const MAX_TOKEN_LENGTH: usize = 512;
+
+/// Time to receive the headers of a request, which is also how long an idle connection may live.
+pub const HEADER_TIMEOUT: Duration = Duration::from_secs(30);
 
 const STREAM_DEBOUNCE: Duration = Duration::from_millis(150);
 const STREAM_HEARTBEAT: Duration = Duration::from_secs(20);
@@ -109,16 +119,37 @@ pub fn router(
 }
 
 /// Runs the server until `stop` changes and open requests are done.
+///
+/// `axum::serve` never closes a connection that stays silent, so a few idle clients could use up
+/// every one available.
 pub async fn serve(
-    listener: tokio::net::TcpListener,
+    mut listener: tokio::net::TcpListener,
     router: Router,
+    header_timeout: Duration,
     mut stop: watch::Receiver<bool>,
-) -> std::io::Result<()> {
-    axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
-        .with_graceful_shutdown(async move {
-            let _ = stop.wait_for(|stop| *stop).await;
-        })
-        .await
+) {
+    let mut http = http1::Builder::new();
+    http.timer(TokioTimer::new()).header_read_timeout(header_timeout);
+    let connections = GracefulShutdown::new();
+    let mut stopped = std::pin::pin!(async move {
+        let _ = stop.wait_for(|stop| *stop).await;
+    });
+
+    loop {
+        // axum's `accept` handles errors: it waits when there are no file descriptors left.
+        let (stream, peer) = tokio::select! {
+            accepted = Listener::accept(&mut listener) => accepted,
+            () = &mut stopped => break,
+        };
+        let service = TowerToHyperService::new(router.clone());
+        let service = service_fn(move |mut request: hyper::Request<Incoming>| {
+            request.extensions_mut().insert(ConnectInfo(peer));
+            service.call(request)
+        });
+        tokio::spawn(connections.watch(http.serve_connection(TokioIo::new(stream), service)));
+    }
+    drop(listener);
+    connections.shutdown().await;
 }
 
 // --- Responses ---------------------------------------------------------------------------------
@@ -209,9 +240,10 @@ enum Access {
 
 impl App {
     fn client(&self, headers: &HeaderMap, peer: SocketAddr) -> IpAddr {
+        // The last address is the one the proxy added. The client can write any before it.
         let forwarded = || {
-            let value = headers.get("x-forwarded-for")?.to_str().ok()?;
-            value.split(',').next()?.trim().parse().ok()
+            let value = headers.get_all("x-forwarded-for").iter().next_back()?.to_str().ok()?;
+            value.rsplit(',').next()?.trim().parse().ok()
         };
         let forwarded = if self.config.trust_proxy { forwarded() } else { None };
         forwarded.unwrap_or(peer.ip()).to_canonical()
@@ -294,7 +326,7 @@ async fn sync_all(
     let client = app.client(&headers, peer);
     app.authorize(&headers, client, None)?;
     app.limit("sync", client)?;
-    sync(&app, Access::All, None, true).await
+    sync(&app, Access::All, None).await
 }
 
 async fn sync_account(
@@ -315,7 +347,7 @@ async fn sync_account(
         #[serde(flatten)]
         report: SyncReport,
     }
-    let report = app.updater.sync(Some(id), None, false, Trigger::Ondemand).await;
+    let report = app.updater.sync(Some(id), None, Trigger::Ondemand).await;
     match report {
         Ok(report) => Ok(Json(Synced { message: "Synced", report }).into_response()),
         Err(cause) => Err(sync_error(&cause, "Account sync failed")),
@@ -331,7 +363,7 @@ async fn check_ip(
     let client = app.client(&headers, peer);
     let access = app.authorize(&headers, client, Some(&token))?;
     app.limit("checkip", client)?;
-    sync(&app, access, None, false).await
+    sync(&app, access, None).await
 }
 
 async fn set_ip(
@@ -346,20 +378,18 @@ async fn set_ip(
     let Some(ip) = parse_ipv4(&ip) else {
         return Err(error(StatusCode::BAD_REQUEST, "Invalid IPv4 address"));
     };
-    sync(&app, access, Some(ip.to_string()), true).await
+    if !is_public_ipv4(ip) {
+        return Err(error(StatusCode::BAD_REQUEST, "Not a public IPv4 address"));
+    }
+    sync(&app, access, Some(ip.to_string())).await
 }
 
-async fn sync(
-    app: &App,
-    access: Access,
-    ip: Option<String>,
-    force: bool,
-) -> Result<Response, Response> {
+async fn sync(app: &App, access: Access, ip: Option<String>) -> Result<Response, Response> {
     let (account, message) = match access {
         Access::All => (None, "Sync failed"),
         Access::Account(id) => (Some(id), "Account sync failed"),
     };
-    match app.updater.sync(account, ip, force, Trigger::Ondemand).await {
+    match app.updater.sync(account, ip, Trigger::Ondemand).await {
         Ok(report) => Ok(Json(report).into_response()),
         Err(cause) => Err(sync_error(&cause, message)),
     }

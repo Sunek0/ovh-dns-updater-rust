@@ -200,16 +200,35 @@ fn falls_back_to_the_next_provider() {
 }
 
 #[test]
-fn caches_the_address_except_for_forced_syncs() {
+fn syncs_on_demand_never_use_a_cached_address() {
     let mock = Mock::start(&[APEX, WWW]);
     let service = Service::start(config(&mock, |_| {}));
     let ip_calls = || mock.state.lock().unwrap().ip_calls;
     assert_eq!(service.call("GET", "/api/public-ip", &[]).json(), json!({"ip": "8.8.4.4"}));
     service.call("GET", "/api/public-ip", &[]);
-    service.call("GET", &format!("/api/{TOKEN}/checkip"), &[]);
     assert_eq!(ip_calls(), 1);
-    service.admin("POST", "/api/sync");
-    assert_eq!(ip_calls(), 2);
+
+    // A router calls `checkip` right after its address changes.
+    let checkip = format!("/api/{TOKEN}/checkip");
+    for (ip, method, path) in [
+        ("9.9.9.1", "GET", checkip.as_str()),
+        ("9.9.9.2", "POST", "/api/accounts/acc1/sync"),
+        ("9.9.9.3", "POST", "/api/sync"),
+    ] {
+        mock.state.lock().unwrap().ip = ip.into();
+        assert_eq!(service.admin(method, path).json()["ip"], ip, "{path}");
+    }
+}
+
+#[test]
+fn follows_the_ovh_clock_when_the_local_one_drifts() {
+    let mock = Mock::start(&[APEX, WWW]);
+    let service = Service::start(config(&mock, |_| {}));
+    for shift in [0, 120, -120] {
+        mock.state.lock().unwrap().clock_shift = shift;
+        let report = service.admin("POST", "/api/sync").json();
+        assert_eq!(report["results"]["acc1"], "Success", "{shift}");
+    }
 }
 
 #[test]

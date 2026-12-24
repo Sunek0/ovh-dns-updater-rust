@@ -93,7 +93,8 @@ struct Client {
     secrets: Vec<String>,
     /// OVH time and the local instant it was read at. Signatures derive from this pair and not
     /// from the wall clock: a router without a battery-backed clock boots with a wrong date, and
-    /// NTP then moves it.
+    /// NTP then moves it. Each sync reads it again, because the local clock drifts and stops while
+    /// a virtual machine is paused.
     clock: Mutex<Option<(i64, Instant)>>,
 }
 
@@ -130,6 +131,10 @@ impl Client {
             .map_err(|detail| {
                 redact(&format!("OVH API Error [{method} {path}]: {detail}"), &self.secrets)
             })
+    }
+
+    fn forget_time(&self) {
+        *lock(&self.clock) = None;
     }
 
     /// Current time according to OVH, in seconds.
@@ -238,6 +243,7 @@ impl OvhAccount {
     /// Points every managed record to `ip`. Failures are part of the result.
     pub fn update(&self, ip: &str) -> AccountResult {
         log!(Info, "Updating account", account = self.id(), ip = ip);
+        self.client.forget_time();
         let domains: Vec<_> = self
             .config
             .domains

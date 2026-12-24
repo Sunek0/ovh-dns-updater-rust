@@ -40,8 +40,10 @@ Docker Hub, using the `DOCKERHUB_USERNAME` variable and the `DOCKERHUB_TOKEN` se
   returned. Always send `subDomain`, even empty.
 - Refresh every managed zone on each sync, even if no record changed: it repairs earlier failed refreshes.
 - Missing records are reported, never created.
-- Detected addresses must be public IPv4. Do not follow redirects from providers.
-- Use `Instant` for signatures, uptime and scheduling. The router has no reliable clock at boot.
+- Published addresses must be public IPv4, whether detected or given to `setip`. Do not follow redirects
+  from providers.
+- Use `Instant` for signatures, uptime and scheduling. The router has no reliable clock at boot. Read
+  OVH's time again on each sync: `Instant` drifts too.
 - Requests to OVH need an overall deadline, and a POST without data must send `Content-Length: 0`.
 - Errors from OVH are redacted inside `ovh::Client`. API clients get generic messages; details go to the
   log and the authenticated status.

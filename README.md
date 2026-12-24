@@ -162,7 +162,7 @@ It is validated at startup. Unknown keys and invalid values stop the process wit
 | `server.port` | HTTP port | `3000` |
 | `server.host` | Bind address | `0.0.0.0` |
 | `server.logLevel` | `trace`, `debug`, `info`, `warn`, `error`, `fatal` or `silent` | `info` |
-| `server.trustProxy` | Trust `X-Forwarded-For` (only behind a trusted proxy) | `false` |
+| `server.trustProxy` | Take the client IP from the last address in `X-Forwarded-For` (only behind a trusted proxy) | `false` |
 | `security.apiKey` | Master key for the API and the UI (min 32 chars) | *required* |
 | `security.allowLegacyGlobalAccountTokens` | Allow account tokens to sync every account | `false` |
 | `security.allowInsecureIpProviders` | Allow `http://` IP providers | `false` |
@@ -224,7 +224,7 @@ Behind a reverse proxy, enable `server.trustProxy` so rate limits apply to the r
 For routers and other devices that can only send GET requests. With the master `apiKey` they act on all accounts; with an account `token`, only on that account.
 
 - `GET /api/:token/checkip`: Sync using the detected IP.
-- `GET /api/:token/setip/:ip`: Sync using the given IP. It is not remembered: the next scheduled check replaces it with the detected one.
+- `GET /api/:token/setip/:ip`: Sync using the given IP, which must be public. It is not remembered: the next scheduled check replaces it with the detected one.
 
 ### Rate Limiting
 

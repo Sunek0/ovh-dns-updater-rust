@@ -30,7 +30,7 @@ pub async fn run(
         let started = Instant::now();
         store.set_next_check(started + interval);
 
-        let next = match updater.sync(None, None, false, trigger).await {
+        let next = match updater.sync(None, None, trigger).await {
             Ok(_) => {
                 failures = 0;
                 next_tick(started, interval, Instant::now())

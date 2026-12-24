@@ -17,6 +17,8 @@ pub const KEY: &str = "0123456789abcdef0123456789abcdef";
 pub const TOKEN: &str = "fedcba9876543210fedcba9876543210";
 /// Far from the local clock, so signatures only work if OVH's time is used.
 const OVH_TIME: i64 = 1_000_000_000;
+/// Short, so that tests can wait for it.
+pub const HEADER_TIMEOUT: Duration = Duration::from_millis(500);
 
 pub struct Mock {
     pub url: String,
@@ -39,6 +41,8 @@ pub struct MockState {
     /// Every signed call, as `METHOD path body`.
     pub calls: Vec<String>,
     pub ip_calls: usize,
+    /// Seconds that OVH's clock has moved away from the local one.
+    pub clock_shift: i64,
 }
 
 impl Mock {
@@ -126,7 +130,7 @@ impl Mock {
             return fail(403, "bad application key");
         }
         if path == "/auth/time" {
-            return (200, OVH_TIME.to_string());
+            return (200, (OVH_TIME + state.clock_shift).to_string());
         }
 
         let time = &headers["x-ovh-timestamp"];
@@ -134,7 +138,7 @@ impl Mock {
             format!("APPSECRET_VALUE+CONSUMER_VALUE+{method}+{}{path}+{body}+{time}", self.url);
         let digest: String =
             Sha1::digest(signed).iter().map(|byte| format!("{byte:02x}")).collect();
-        let drift = time.parse::<i64>().unwrap() - OVH_TIME;
+        let drift = time.parse::<i64>().unwrap() - OVH_TIME - state.clock_shift;
         if headers["x-ovh-signature"] != format!("$1${digest}")
             || headers["x-ovh-consumer"] != "CONSUMER_VALUE"
             || !(0..30).contains(&drift)
@@ -228,7 +232,7 @@ impl Service {
                 if config.scheduler {
                     tokio::spawn(scheduler::run(updater, store, config.interval, stopped.clone()));
                 }
-                http::serve(listener, router, stopped).await.unwrap();
+                http::serve(listener, router, HEADER_TIMEOUT, stopped).await;
             });
         });
         Self { url: url.recv().unwrap(), stop, thread: Some(thread) }
