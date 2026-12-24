@@ -1,8 +1,8 @@
 # AGENTS.md
 
-Dynamic DNS updater for OVH `A` records. The main target is a MikroTik RB5009 (arm64, RouterOS
-containers), so memory, image size and never writing to flash matter. Code and comments are in
-English; UI text and README in Spanish.
+Dynamic DNS updater for OVH `A` records. It must run well on small devices such as routers (RouterOS
+containers), so memory, image size and never writing to flash matter. Code, comments and README are in
+English; UI text in Spanish. The README is for any user: no references to a particular installation.
 
 ## Checks
 
@@ -23,6 +23,16 @@ cargo test
 - `tests/service/`: end-to-end tests against a fake OVH that verifies signatures.
 
 The DNS path is blocking code on purpose. Only HTTP and the scheduler are async, on one thread.
+
+## Releasing
+
+Work happens on `develop` in GitLab (`origin`). GitHub (`github`) mirrors `main` and the tags.
+
+1. Bump the version in `Cargo.toml` and `Cargo.lock`, and bring the change to `main`.
+2. Tag it `vX.Y.Z` and push `main` and the tag to both remotes.
+
+GitLab builds an image for each change on `develop` and for each tag. GitHub publishes tags to GHCR and
+Docker Hub, using the `DOCKERHUB_USERNAME` variable and the `DOCKERHUB_TOKEN` secret (read and write).
 
 ## Rules that are easy to break
 

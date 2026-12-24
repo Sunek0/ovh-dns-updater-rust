@@ -3,7 +3,7 @@ name = "ovh-dns-updater-rust"
 version = "0.1.2"
 edition = "2024"
 rust-version = "1.100"
-description = "Lightweight dynamic DNS updater for OVH, built to run on a MikroTik router"
+description = "Lightweight dynamic DNS updater for OVH"
 license = "MIT"
 publish = false
 

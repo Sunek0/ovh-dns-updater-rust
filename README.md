@@ -1,190 +1,256 @@
-# ovh-dns-updater-rust
+# OVH DNS Updater Rust
 
-Mantiene los registros `A` de OVH apuntando a tu IP pública. Es la versión ligera de
-`ovh-dns-updater-ng`, pensada para correr en un router MikroTik (RB5009): un binario estático de
-unos 3 MB que ocupa unos 4 MB de RAM y no escribe nada en disco.
+[![Build](https://img.shields.io/github/actions/workflow/status/Sunek0/ovh-dns-updater-rust/image.yml?branch=main)](https://github.com/Sunek0/ovh-dns-updater-rust/actions)
+[![Version](https://img.shields.io/github/v/tag/Sunek0/ovh-dns-updater-rust)](https://github.com/Sunek0/ovh-dns-updater-rust/tags)
+[![Image size](https://img.shields.io/docker/image-size/suneko/ovh-dns-updater-rust/latest)](https://hub.docker.com/r/suneko/ovh-dns-updater-rust)
+[![License](https://img.shields.io/github/license/Sunek0/ovh-dns-updater-rust)](LICENSE)
 
-- Varias cuentas de OVH, cada una con sus credenciales y su token.
-- Interfaz web con estado e historial en vivo, la misma que la versión Node.
-- Misma API y mismo formato de `local.yml` que la versión Node.
-- Imágenes para `linux/arm64` y `linux/amd64`.
+A lightweight dynamic DNS updater for OVH accounts. It monitors your public IP address and automatically updates the OVH DNS A records you choose. It is a single static binary that uses around 3 MB of RAM and never writes to disk.
 
-Solo actualiza registros `A` que ya existan: no crea registros ni zonas, y no gestiona IPv6.
+## Features
 
-## Instalación en MikroTik
+- **Multi-Account**: Manage different OVH accounts, each with its own credentials and token, from a single instance.
+- **Resilient IP Detection**: Rotates between providers (`ipify.org`, `ifconfig.me`, `icanhazip.com`), so detection works even if some of them are down.
+- **Record Safety**: Only updates existing `A` records of the subdomains you configure. It never creates records or zones. IPv6 (`AAAA`) is not supported.
+- **Smart Sync**:
+  - **Background Scheduler**: Periodically checks and updates records (default: every 10 minutes).
+  - **On-Demand API**: Trigger updates via REST API.
+  - **Router-Friendly URLs**: Trigger updates with a plain GET request and a token in the path.
+- **Web Status UI**: Live status, per-record values, IP provider health and a filterable event history.
+- **Feature Toggles**: Enable or disable the scheduler, the API and the web UI independently.
+- **Small Images**: `linux/amd64` and `linux/arm64`, under 2 MB compressed, running as an unprivileged user.
 
-Necesitas RouterOS 7 con el paquete `container` y acceso físico al router. La sintaxis es la del
-[manual actual](https://manual.mikrotik.com/docs/containers/); en versiones antiguas cambian algunos
-nombres (`mountlists`, `envlists`).
+## Quick Start
 
-**1. Activa los contenedores.** Tienes 5 minutos para confirmarlo pulsando el botón de reset o
-quitando y dando corriente. El router se reinicia.
+1. Create OVH API credentials at <https://api.ovh.com/createToken/> with these rights:
+   - `GET /domain/zone/*`
+   - `PUT /domain/zone/*`
+   - `POST /domain/zone/*/refresh`
+2. Generate an API key. It protects the web UI and the API:
+   ```bash
+   openssl rand -hex 32
+   ```
+3. Create `config/local.yml`:
+   ```yaml
+   security:
+     apiKey: 'the-key-you-generated'
 
-```routeros
-/system/device-mode/update container=yes
+   accounts:
+     - id: 'personal'
+       credentials:
+         endpoint: 'ovh-eu'
+         appKey: '...'
+         appSecret: '...'
+         consumerKey: '...'
+       domains:
+         - name: 'example.com'
+           subdomains: ['@', 'vpn', 'cloud']
+   ```
+4. Install it with [Docker](#docker), [Docker Compose](#docker-compose) or as a [MikroTik container](#mikrotik-container).
+
+The `A` records must already exist in OVH.
+
+## Installation
+
+The same image is published in two registries:
+
+| Registry | Image |
+| :--- | :--- |
+| Docker Hub | `suneko/ovh-dns-updater-rust` |
+| GitHub Container Registry | `ghcr.io/sunek0/ovh-dns-updater-rust` |
+
+Available tags are `latest`, `X.Y` and `X.Y.Z`.
+
+The container reads its configuration from `/config` and runs as user `65532`, which needs read access to `local.yml`.
+
+### Docker
+
+```bash
+docker run -d \
+  --name ovh-dns-updater \
+  --restart unless-stopped \
+  -p 3000:3000 \
+  -v "$PWD/config:/config:ro" \
+  suneko/ovh-dns-updater-rust:latest
 ```
 
-**2. Crea la red del contenedor.** Comprueba antes que `172.17.0.0/24` no se use ya en tu red.
+Open `http://localhost:3000` and enter your API key. To see the logs:
 
-```routeros
-/interface/veth/add name=veth-ddns address=172.17.0.2/24 gateway=172.17.0.1
-/ip/address/add address=172.17.0.1/24 interface=veth-ddns
-/ip/firewall/nat/add chain=srcnat action=masquerade src-address=172.17.0.0/24
+```bash
+docker logs -f ovh-dns-updater
 ```
 
-**3. Sube la configuración.** Parte de [`config/local.example.yml`](config/local.example.yml) y
-guárdala como `local.yml`. RouterOS monta carpetas, no ficheros sueltos.
+### Docker Compose
 
-```text
-sftp admin@192.168.88.1
-sftp> mkdir ddns
-sftp> put local.yml ddns/local.yml
+```yaml
+services:
+  ovh-dns-updater:
+    image: suneko/ovh-dns-updater-rust:latest
+    container_name: ovh-dns-updater
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./config:/config:ro
+    # Optional hardening: the service needs no capabilities and writes nothing to disk.
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
 ```
 
-**4. Crea el contenedor.**
-
-```routeros
-/container/mounts/add list=ddns src=ddns dst=/config mode=ro
-/container/add remote-image=ghcr.io/sunek0/ovh-dns-updater-rust:latest name=ddns \
-    interface=veth-ddns root-dir=ddns-root mountlists=ddns logging=yes start-on-boot=yes \
-    restart-policy=on-failure memory-max=33554432
+```bash
+docker compose up -d
 ```
 
-Cuando `/container/print` lo muestre parado (`S`), arráncalo:
+To update:
 
-```routeros
-/container/start ddns
-/log/print where topics~"container"
+```bash
+docker compose pull && docker compose up -d
 ```
 
-La interfaz queda en `http://172.17.0.2:3000` desde la LAN. No la publiques en la WAN.
+### MikroTik Container
 
-### Actualizar
+Requires RouterOS 7 on an arm64 or x86 device, with the `container` package installed. These commands follow the [current RouterOS manual](https://manual.mikrotik.com/docs/containers/); some parameter names differ in older versions.
+
+1. Enable containers. RouterOS asks you to confirm within 5 minutes by pressing the reset or mode button, or by power-cycling the device:
+   ```routeros
+   /system/device-mode/update container=yes
+   ```
+2. Create a network for the container. Pick another range if `172.17.0.0/24` is already in use:
+   ```routeros
+   /interface/veth/add name=veth-ddns address=172.17.0.2/24 gateway=172.17.0.1
+   /ip/address/add address=172.17.0.1/24 interface=veth-ddns
+   /ip/firewall/nat/add chain=srcnat action=masquerade src-address=172.17.0.0/24
+   ```
+3. Upload `local.yml` to a directory on the router, for example with SFTP. RouterOS mounts directories, not single files:
+   ```text
+   sftp admin@192.168.88.1
+   sftp> mkdir ddns
+   sftp> put config/local.yml ddns/local.yml
+   ```
+4. Create the container:
+   ```routeros
+   /container/mounts/add list=ddns src=ddns dst=/config mode=ro
+   /container/add remote-image=ghcr.io/sunek0/ovh-dns-updater-rust:latest name=ddns \
+       interface=veth-ddns root-dir=ddns-root mountlists=ddns logging=yes start-on-boot=yes \
+       restart-policy=on-failure memory-max=33554432
+   ```
+5. When the download finishes, start it and check the log:
+   ```routeros
+   /container/start ddns
+   /log/print where topics~"container"
+   ```
+
+The web UI is at `http://172.17.0.2:3000`. To update to the newest image:
 
 ```routeros
 /container/update ddns
 ```
 
-Vuelve a descargar la imagen `latest`. Si prefieres decidir tú cuándo cambia, usa una versión concreta
-(`:0.1.2`) en `remote-image`.
+## Configuration
 
-### Si algo falla
+Configuration is merged from the [built-in defaults](config/default.yaml), `/config/local.yml` (or `local.yaml`) and, optionally, the `CONFIG_JSON` environment variable. Sections are merged key by key; lists are replaced as a whole.
 
-| Síntoma | Causa y solución |
+It is validated at startup. Unknown keys and invalid values stop the process with an error that says where the problem is, without showing any value.
+
+### Settings Overview
+
+| Path | Description | Default |
+| :--- | :--- | :--- |
+| `server.port` | HTTP port | `3000` |
+| `server.host` | Bind address | `0.0.0.0` |
+| `server.logLevel` | `trace`, `debug`, `info`, `warn`, `error`, `fatal` or `silent` | `info` |
+| `server.trustProxy` | Trust `X-Forwarded-For` (only behind a trusted proxy) | `false` |
+| `security.apiKey` | Master key for the API and the UI (min 32 chars) | *required* |
+| `security.allowLegacyGlobalAccountTokens` | Allow account tokens to sync every account | `false` |
+| `security.allowInsecureIpProviders` | Allow `http://` IP providers | `false` |
+| `scheduler.enabled` | Enable background checks | `true` |
+| `scheduler.interval` | Seconds between checks (min 10) | `600` |
+| `ondemand.enabled` | Enable the on-demand API | `true` |
+| `ui.enabled` | Serve the web UI and its status API | `true` |
+| `ui.historySize` | Events kept in memory | `500` |
+| `ui.refreshSeconds` | Polling interval when live updates are unavailable | `10` |
+| `ipProviders` | HTTPS URLs that return the public IP as plain text | ipify, ifconfig.me, icanhazip |
+
+### Account Configuration
+
+Each entry in `accounts` can have:
+
+- `id`: Unique identifier.
+- `enabled`: `true` by default.
+- `token`: (Optional) Token for the [GET routes](#get-routes-token-in-the-path), limited to this account. At least 32 characters.
+- `credentials`: OVH `endpoint` (`ovh-eu`, `ovh-ca`, `ovh-us`...), `appKey`, `appSecret` and `consumerKey`. `timeout` is optional, in milliseconds (default `30000`).
+- `domains`: List of zones (`name`) and their `subdomains`. Use `@` for the root and `*` for the wildcard.
+- `recordStrategy`: What to do when a subdomain has several `A` records:
+  - `all` (default): update every record.
+  - `single`: update only the first one.
+  - `fail`: update none and report an error.
+
+### Environment Variables
+
+| Variable | Description | Default |
+| :--- | :--- | :--- |
+| `CONFIG_DIR` | Directory that contains `local.yml` | `/config` |
+| `CONFIG_JSON` | JSON merged on top of the configuration file | — |
+| `LOG_FORMAT` | `json` for JSON lines with a timestamp; plain text otherwise | text |
+
+## Web UI
+
+The UI is served at `/` and asks for the `security.apiKey`, which the browser keeps only for the current tab. It shows the current IP, the next check, every managed record and the event history, and updates live.
+
+Status and history are kept in memory, so they start empty after a restart. OVH credentials are never sent to the browser.
+
+Behind a reverse proxy, enable `server.trustProxy` so rate limits apply to the real client IP. Do not enable it if the service is directly exposed.
+
+## API Reference
+
+### Public Endpoints
+
+- `GET /health`: Liveness check.
+- `GET /api/public-ip`: Currently detected public IP.
+
+### Management (requires `Authorization: Bearer <apiKey>`)
+
+- `GET /api/status`: Full status.
+- `GET /api/events?limit=&offset=&account=&domain=&type=`: Event history, newest first. `type` accepts `updated`, `unchanged`, `error` or `public_ip_changed`.
+- `GET /api/stream`: Live status and events (Server-Sent Events). Accepts the same filters.
+- `POST /api/sync`: Check and update all accounts.
+- `POST /api/accounts/:id/sync`: Check and update one account.
+
+### GET Routes (token in the path)
+
+For routers and other devices that can only send GET requests. With the master `apiKey` they act on all accounts; with an account `token`, only on that account.
+
+- `GET /api/:token/checkip`: Sync using the detected IP.
+- `GET /api/:token/setip/:ip`: Sync using the given IP. It is not remembered: the next scheduled check replaces it with the detected one.
+
+### Rate Limiting
+
+Sync routes and `/api/public-ip` allow 10 requests per minute per client IP. After 10 failed authentications in a minute, that IP gets `429` until the minute ends.
+
+## Troubleshooting
+
+| Message | Solution |
 | :--- | :--- |
-| `there is no local.yml in /config` | El montaje no apunta a la carpeta donde subiste el fichero. |
-| `Cannot read /config/local.yml: Permission denied` | El proceso usa el usuario 65532. Haz legible el fichero o pon `user=0:0` al contenedor. |
-| `IP provider failed` justo tras arrancar | Normal si aún no hay WAN o NTP no ha puesto la hora. Reintenta a los 15 s, 30 s, 60 s... |
-| Siempre falla la detección | Revisa la regla de `masquerade`, el DNS del router (`/ip/dns`) y la hora (`/system/clock`). |
-| `No A record in OVH` | Crea antes el registro `A` en OVH. |
+| `there is no local.yml in /config` | Check that the mounted directory contains `local.yml`. |
+| `Cannot read /config/local.yml: Permission denied` | Give user `65532` read access to the file. |
+| `IP provider failed` | Check the container's DNS, internet access and system clock. It is normal for a moment after a router boots; the service retries by itself. |
+| `No A record in OVH` | Create the `A` record in OVH, and check that `domains[].name` is the exact zone name. |
 
-## Docker
+## Development
 
-```bash
-docker run -d -p 3000:3000 --memory 32m \
-  -v /ruta/a/la/carpeta:/config:ro ghcr.io/sunek0/ovh-dns-updater-rust:latest
-```
-
-La misma imagen está en Docker Hub como `suneko/ovh-dns-updater-rust`.
-
-## Configuración
-
-Los [valores por defecto](config/default.yaml) van dentro del binario. Encima se aplica
-`/config/local.yml` (o `local.yaml`) y, por último, la variable `CONFIG_JSON`. Las secciones se
-combinan clave a clave; las listas se sustituyen enteras. Una clave desconocida o un valor inválido
-impide arrancar, con un mensaje que indica dónde está el error sin mostrar valores.
-
-| Clave | Descripción | Por defecto |
-| :--- | :--- | :--- |
-| `server.port`, `server.host` | Dónde escucha | `3000`, `0.0.0.0` |
-| `server.logLevel` | `trace`, `debug`, `info`, `warn`, `error`, `fatal` o `silent` | `info` |
-| `server.trustProxy` | Usar `X-Forwarded-For`; solo detrás de un proxy de confianza | `false` |
-| `security.apiKey` | Clave maestra: 32 caracteres o más | obligatoria |
-| `security.allowLegacyGlobalAccountTokens` | Un token de cuenta sincroniza todas | `false` |
-| `security.allowInsecureIpProviders` | Permitir proveedores de IP por `http://` | `false` |
-| `scheduler.enabled`, `scheduler.interval` | Comprobación periódica, en segundos (mínimo 10) | `true`, `600` |
-| `ondemand.enabled` | API bajo demanda | `true` |
-| `ui.enabled` | Interfaz web y API de estado | `true` |
-| `ui.historySize`, `ui.refreshSeconds` | Eventos en memoria y sondeo si falla SSE | `500`, `10` |
-| `ipProviders` | URLs que devuelven la IP en texto | ipify, ifconfig.me, icanhazip |
-
-De cada cuenta (`accounts`):
-
-| Clave | Descripción |
-| :--- | :--- |
-| `id` | Nombre único |
-| `enabled` | `true` por defecto |
-| `token` | Opcional. Da acceso solo a esta cuenta en las rutas con token |
-| `recordStrategy` | Si hay varios registros `A` con el mismo nombre: `all` los actualiza todos (por defecto), `single` solo el primero, `fail` ninguno |
-| `credentials` | `endpoint` (`ovh-eu`, `ovh-ca`...), `appKey`, `appSecret`, `consumerKey` y `timeout` en ms (30000) |
-| `domains` | Lista de `name` y `subdomains`. `@` es la raíz y `*` el comodín |
-
-Las credenciales se crean en <https://api.ovh.com/createToken/> con estos permisos:
-`GET /domain/zone/*`, `PUT /domain/zone/*` y `POST /domain/zone/*/refresh`.
-
-Variables de entorno: `CONFIG_DIR` (por defecto `/config`), `CONFIG_JSON` y `LOG_FORMAT=json`. El log
-normal es texto sin fecha, porque RouterOS y Docker ya la añaden.
-
-## API
-
-| Ruta | Autenticación | Qué hace |
-| :--- | :--- | :--- |
-| `GET /health` | — | Comprobación de vida |
-| `GET /api/public-ip` | — | IP pública detectada |
-| `GET /api/status` | clave maestra | Estado completo |
-| `GET /api/events?limit=&offset=&account=&domain=&type=` | clave maestra | Historial |
-| `GET /api/stream` | clave maestra | Lo mismo en vivo, por SSE |
-| `POST /api/sync` | clave maestra | Sincroniza todas las cuentas |
-| `POST /api/accounts/:id/sync` | clave maestra | Sincroniza una cuenta |
-| `GET /api/:token/checkip` | en la ruta | Sincroniza con la IP detectada |
-| `GET /api/:token/setip/:ip` | en la ruta | Sincroniza con esa IP |
-
-La clave maestra va en `Authorization: Bearer <clave>`. En las rutas con `:token` vale la clave
-maestra (todas las cuentas) o el token de una cuenta (solo esa). La IP de `setip` no se recuerda: la
-siguiente comprobación periódica la sustituye.
-
-Las rutas que sincronizan y `public-ip` admiten 10 peticiones por minuto e IP. Tras 10 intentos
-fallidos de autenticación en un minuto, esa IP recibe `429` hasta que pase el minuto.
-
-## Diferencias con la versión Node
-
-- La configuración se lee de `/config`, y basta con montar la carpeta: no hace falta `default.yaml`.
-- `NODE_CONFIG` pasa a llamarse `CONFIG_JSON`, y `HEALTHCHECK_URL` ya no existe.
-- Si no consigue la IP pública, reintenta a los 15 s y va espaciando hasta el intervalo normal.
-- Las firmas no dependen del reloj del sistema, que en un router puede estar mal al arrancar.
-- Cuando falla la escritura de un registro, la interfaz muestra también el valor que sigue publicado.
-
-## Desarrollo
+Requires [Rust](https://rustup.rs/); the version is pinned in `rust-toolchain.toml`.
 
 ```bash
-cargo test
-cargo clippy --all-targets -- -D warnings
-CONFIG_DIR=config cargo run      # lee config/local.yml, que Git ignora
+CONFIG_DIR=config cargo run                 # Run with config/local.yml
+cargo test                                  # Run tests
+cargo clippy --all-targets -- -D warnings   # Lint
+cargo fmt --check                           # Check formatting
+docker build -t ovh-dns-updater-rust .      # Build the image
 ```
 
-Para generar los binarios estáticos hace falta [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild):
-
-```bash
-cargo zigbuild --release --target aarch64-unknown-linux-musl
-```
-
-### Publicar una versión
-
-El desarrollo va en `develop`, en GitLab. GitHub es un espejo de `main` y de los tags.
-
-1. Sube la versión en `Cargo.toml` y lleva el cambio a `main`.
-2. Crea el tag `vX.Y.Z` y súbelo a los dos sitios: `git push origin main vX.Y.Z` y
-   `git push github main vX.Y.Z`.
-
-| Dónde | Cuándo | Imagen |
-| :--- | :--- | :--- |
-| GitLab | cada cambio en `develop` | `<commit>` |
-| GitLab | tag | `X.Y.Z` y `latest` |
-| GitHub (`ghcr.io/sunek0/ovh-dns-updater-rust` y `suneko/ovh-dns-updater-rust` en Docker Hub) | tag | `X.Y.Z`, `X.Y` y `latest` |
-
-Para subir a Docker Hub, el repositorio de GitHub necesita la variable `DOCKERHUB_USERNAME` y el
-secreto `DOCKERHUB_TOKEN`, un token con permiso de lectura y escritura.
-
-## Licencia
+## License
 
 MIT
