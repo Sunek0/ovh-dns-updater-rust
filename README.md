@@ -85,6 +85,8 @@ docker run -d -p 3000:3000 --memory 32m \
   -v /ruta/a/la/carpeta:/config:ro ghcr.io/sunek0/ovh-dns-updater-rust:latest
 ```
 
+La misma imagen está en Docker Hub como `suneko/ovh-dns-updater-rust`.
+
 ## Configuración
 
 Los [valores por defecto](config/default.yaml) van dentro del binario. Encima se aplica
@@ -178,7 +180,10 @@ El desarrollo va en `develop`, en GitLab. GitHub es un espejo de `main` y de los
 | :--- | :--- | :--- |
 | GitLab | cada cambio en `develop` | `<commit>` |
 | GitLab | tag | `X.Y.Z` y `latest` |
-| GitHub (`ghcr.io/sunek0/ovh-dns-updater-rust`) | tag | `X.Y.Z`, `X.Y` y `latest` |
+| GitHub (`ghcr.io/sunek0/ovh-dns-updater-rust` y `suneko/ovh-dns-updater-rust` en Docker Hub) | tag | `X.Y.Z`, `X.Y` y `latest` |
+
+Para subir a Docker Hub, el repositorio de GitHub necesita la variable `DOCKERHUB_USERNAME` y el
+secreto `DOCKERHUB_TOKEN`, un token con permiso de lectura y escritura.
 
 ## Licencia
 
