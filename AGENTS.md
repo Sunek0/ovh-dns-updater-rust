@@ -34,6 +34,15 @@ Work happens on `develop` in GitLab (`origin`). GitHub (`github`) mirrors `main`
 GitLab builds an image for each change on `develop` and for each tag. GitHub publishes tags to GHCR and
 Docker Hub, using the `DOCKERHUB_USERNAME` variable and the `DOCKERHUB_TOKEN` secret (read and write).
 
+GitLab runs the two jobs on separate project runners:
+
+- `test`, tagged `pruebas`: any branch, no Docker socket.
+- `build_image`, tagged `imagenes`: Docker socket, protected branches and tags only. `v*` tags must be
+  protected in GitLab, or their image is not published.
+
+Each runner only accepts the images in its `allowed_images`, so changing a job's image also means
+adding it there.
+
 ## Rules that are easy to break
 
 - Never write to a record whose `subDomain` differs from the configured one, whatever OVH's filter
