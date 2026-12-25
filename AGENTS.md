@@ -31,8 +31,18 @@ Work happens on `develop` in GitLab (`origin`). GitHub (`github`) mirrors `main`
 1. Bump the version in `Cargo.toml` and `Cargo.lock`, and bring the change to `main`.
 2. Tag it `vX.Y.Z` and push `main` and the tag to both remotes.
 
-GitLab builds an image for each change on `develop` and for each tag. GitHub publishes tags to GHCR and
-Docker Hub, using the `DOCKERHUB_USERNAME` variable and the `DOCKERHUB_TOKEN` secret (read and write).
+GitLab builds an image for each change on `develop` and for each tag, and publishes it to its own
+registry:
+
+- `develop` publishes only `<short-sha>-dev`.
+- A `vX.Y.Z` tag publishes `X.Y.Z` and moves `latest`. Nothing else moves `latest`.
+- Any other tag, such as `v1.2.0-rc1`, publishes its version and leaves `latest` alone.
+- A tag whose version differs from the one in `Cargo.toml` fails without publishing.
+
+Each image also leaves its `-amd64` and `-arm64` tags in the registry.
+
+GitHub publishes tags to GHCR and Docker Hub, using the `DOCKERHUB_USERNAME` variable and the
+`DOCKERHUB_TOKEN` secret (read and write).
 
 GitLab runs the two jobs on separate project runners:
 
