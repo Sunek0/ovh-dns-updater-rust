@@ -4,6 +4,7 @@ stages:
 
 test:
   stage: test
+  tags: [pruebas]
   image: rust:1.100.1-slim-trixie
   variables:
     CARGO_HOME: $CI_PROJECT_DIR/.cargo
@@ -15,15 +16,18 @@ test:
       - .cargo/registry
       - target
   script:
+    - if [ -e /var/run/docker.sock ]; then echo "The test job must not reach the Docker socket"; exit 1; fi
     - rustup component add clippy rustfmt
     - cargo fmt --check
     - cargo clippy --locked --all-targets -- -D warnings
     - cargo test --locked
 
-# Built with the host's Docker, whose socket the runners share, one platform at a time: building both
-# at once would need a privileged BuildKit container there. The Dockerfile cross-compiles.
+# Built with the host's Docker, whose socket only the "imagenes" runner mounts (protected branches and
+# tags only), one platform at a time: building both at once would need a privileged BuildKit container
+# there. The Dockerfile cross-compiles.
 build_image:
   stage: build
+  tags: [imagenes]
   image: docker:29-cli
   before_script:
     - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
