@@ -33,14 +33,26 @@ build_image:
     - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
   script:
     - |
-      version="${CI_COMMIT_TAG:+${CI_COMMIT_TAG#v}}"
-      image="$CI_REGISTRY_IMAGE:${version:-$CI_COMMIT_SHORT_SHA}"
+      # Only an exact vX.Y.Z tag moves latest.
+      latest=""
+      if [ -n "$CI_COMMIT_TAG" ]; then
+        version="${CI_COMMIT_TAG#v}"
+        declared=$(sed -n '/^\[package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+        if [ "$version" != "$declared" ]; then
+          echo "Tag $CI_COMMIT_TAG does not match the version in Cargo.toml ($declared)"
+          exit 1
+        fi
+        if echo "$CI_COMMIT_TAG" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'; then latest=yes; fi
+      else
+        version="$CI_COMMIT_SHORT_SHA-dev"
+      fi
+      image="$CI_REGISTRY_IMAGE:$version"
       for arch in amd64 arm64; do
         # Without attestations every manifest in the index is a real platform.
         docker buildx build --platform "linux/$arch" --provenance=false -t "$image-$arch" --push .
       done
       docker run --rm "$image-amd64" --version
-      docker buildx imagetools create -t "$image" ${version:+-t "$CI_REGISTRY_IMAGE:latest"} \
+      docker buildx imagetools create -t "$image" ${latest:+-t "$CI_REGISTRY_IMAGE:latest"} \
         "$image-amd64" "$image-arm64"
       docker rmi "$image-amd64" "$image-arm64"
   rules:
