@@ -1,15 +1,15 @@
-# Copia este fichero como local.yml y rellénalo. Solo hace falta lo que cambie respecto a los
-# valores por defecto (config/default.yaml en el repositorio).
+# Copy this file as local.yml and fill it in. It only needs what differs from the defaults
+# (config/default.yaml in the repository).
 
 security:
-  # Obligatoria. Genera una con: openssl rand -hex 32
+  # Required. Generate one with: openssl rand -hex 32
   apiKey: 'CAMBIAR_POR_UNA_CLAVE_LARGA_Y_ALEATORIA'
 
 accounts:
   - id: 'personal'
-    # Opcional: token propio de la cuenta para /api/<token>/checkip
+    # Optional: a token of this account for /api/<token>/checkip
     # token: ''
-    recordStrategy: 'all' # all, single o fail
+    recordStrategy: 'all' # all, single or fail
     credentials:
       endpoint: 'ovh-eu'
       appKey: ''
@@ -17,4 +17,4 @@ accounts:
       consumerKey: ''
     domains:
       - name: 'example.com'
-        subdomains: ['@', '*'] # @ es la raíz y * el comodín
+        subdomains: ['@', '*'] # @ is the root and * the wildcard
