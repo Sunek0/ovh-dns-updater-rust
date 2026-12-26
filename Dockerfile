@@ -15,7 +15,9 @@ RUN mkdir src && touch src/lib.rs && cargo fetch --locked
 COPY . .
 ARG TARGETARCH
 # The release binary is stripped, so the malloc is checked on a small unstripped one.
-RUN --mount=type=cache,target=/src/target,id=target-$TARGETARCH \
+# The cache id names the Zig version, and must change with it: Cargo does not relink when only Zig
+# changes, so the cached binary would keep the old libc.
+RUN --mount=type=cache,target=/src/target,id=target-zig0.15.2-$TARGETARCH \
     set -eu; \
     case "$TARGETARCH" in \
       amd64) target=x86_64-unknown-linux-musl; zig_target=x86_64-linux-musl ;; \
